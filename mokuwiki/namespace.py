@@ -1,5 +1,6 @@
-from pathlib import Path
 import logging
+from pathlib import Path
+from textwrap import indent
 from typing import TYPE_CHECKING
 
 from mokuwiki.page import Page
@@ -143,6 +144,9 @@ class Namespace:
         then outputting the result to the namespace's target.
         """
 
+        for page in self.pages:
+            self.add_metadata(page)            
+            
         # so don't need that conf option
         if self.config.toc > 0:
             self.generate_stories()
@@ -158,6 +162,18 @@ class Namespace:
             self.index.export_search_index()
 
         logging.debug(f"processed namespace '{self.name}'")
+
+    def add_metadata(self, page: Page) -> None:
+        """Add custom metadata to page. Existing elements are not overwritten.
+        """
+        
+        for key, value in self.config.metadata.items():
+            
+            if key in page.meta:
+                logging.warning(f"attempt to overwrite '{key}' with '{value}' in '{page.title}'")
+                continue
+            
+            page.meta[key] = value
 
     def report_broken_links(self) -> None:
         """Report broken links. If the verbose level is set
@@ -212,7 +228,22 @@ class Namespace:
             
     def generate_story_tocs(self) -> None:
         """Note that ToC generation just makes the Markdown links explicitly here, so not
-        wait until metadata is processed. But the individual meta links are processed then"""
+        wait until metadata is processed. But the individual meta links are processed then
+        
+        note that when pandoc creates the page using the template the metadata inclusion is done
+        first, these links are not wiki links they are MD spans surrounding MD links
+        
+        NOTE: ideally this would produce a series of nested lists, like Pandoc's ToC. The 
+        commented line with "indent" etc shows how to do this. Unfortunately there is a bug
+        in PyYAML when outputting multi-line values, so you have to remove the "ns-toc" element
+        from the Page.meta object and serialise it (in Page.__str__) as a separate element.
+        However, for some reason Pandoc does not process this correctly - it does not format
+        the "level 3" nested lists correctly. So we are stuck with the list of spans and using
+        CSS to make them look like Pandoc's ToC. Possible fix to try is using ruamel.yaml and
+        ruamel.yaml.string. See also:        
+        https://stackoverflow.com/questions/47614862/best-way-to-use-ruamel-yaml-to-dump-yaml-to-string-not-to-stream
+
+        """
         
         for home_page in self.home_pages:
             
@@ -241,6 +272,10 @@ class Namespace:
                 
                 toc_pages.append(next_page)            
                 current_page = next_page
+                        
+            # toc = '\n'.join([indent(f"  -  {make_markdown_link(p.page_title, p.title)}", "  " * (p.toc_level - 1)) for p in toc_pages])
+            
+            # TODO change to ruamel.yaml as PyYaml may have a bug about this
             
             # format toc with CSS as string, using toc-level for each page
             toc = '\n'.join([make_markdown_span(make_markdown_link(p.page_title, p.title), f"toc{p.toc_level}") for p in toc_pages])
@@ -254,9 +289,14 @@ class Namespace:
             
     def generate_ns_toc(self) -> None:
         """i.e. for pages that are not in a story, also obey sort order
-        Should be run AFTER story ToC generation"""
+        Should be run AFTER story ToC generation
+        
+        if not in a story, the home will not be set.
+        
+        also check page.toc_include (default is True but can override)
+        """
             
-        toc_pages = [p for p in self.pages if not p.meta.get(DEFAULT_META_HOME, False)]
+        toc_pages = [p for p in self.pages if p.toc_include and not p.meta.get(DEFAULT_META_HOME, False)]
             
         if len(toc_pages) == 0:
             return
@@ -264,12 +304,14 @@ class Namespace:
         # use tuple for nested sort
         toc_pages = sorted(toc_pages, key=lambda p: (p.toc_order, p.title))
     
-        toc = '\n'.join([make_markdown_span(make_markdown_link(p.page_title, p.title), f"toc{p.toc_level}") for p in toc_pages])
+        # NS ToC uses plain "toc" style with no levels
+        toc = '\n'.join([make_markdown_span(make_markdown_link(p.page_title, p.title), "toc") for p in toc_pages])
 
-        for page in toc_pages:
-            if not page.toc_display:
+        for page in self.pages:
+            # only add NS ToC if display enabled or page does NOT have an story ToC
+            if not page.toc_display or page.meta.get(DEFAULT_META_HOME, False):
                 continue
-            
+
             page.meta['ns-toc'] = toc
 
     def update_story_links(self):
@@ -286,7 +328,7 @@ class Namespace:
                 """if using page_title need 
                 """
                 try:
-                    page.meta[nav] = make_wiki_link(page.meta[nav], '', self.get_page(page.meta[nav]).page_title  )
+                    page.meta[nav] = make_wiki_link(page.meta[nav], '', self.get_page(page.meta[nav]).page_title)
                 except AttributeError:
                     logging.error(f"Cannot set '{nav}' for page '{page.title}'")            
                     

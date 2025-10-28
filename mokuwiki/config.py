@@ -22,14 +22,15 @@ DEFAULT_CONTENT_DIR = 'content'
 DEFAULT_SITE_DIR = 'site'
 DEFAULT_BUILD_DIR = 'build'
 DEFAULT_MEDIA_DIR = 'images'
+DEFAULT_IMAGE_LINK_METHOD = 'slugify'
 DEFAULT_TOC_LEVEL = 0
 DEFAULT_META_HOME = "home"
 DEFAULT_META_PREV = "prev"
 DEFAULT_META_NEXT = "next"
 DEFAULT_META_LINKS = [DEFAULT_META_HOME, DEFAULT_META_NEXT, DEFAULT_META_PREV]
 DEFAULT_META_LINKS_BROKEN = False
+DEFAULT_META_REPLACE = False
 DEFAULT_SEARCH_FIELDS = ['title', 'alias', 'tags', 'summary', 'keywords']
-DEFAULT_SEARCH_PREFIX = ''
 DEFAULT_SEARCH_FILE = '_index.json'
 
 DEFAULT_NOISE_WORDS = ['a', 'an', 'and', 'are', 'as', 'at', 'be', 'but', 'by', 'for',
@@ -92,7 +93,7 @@ class WikiConfig:
         clean = self.config.get('clean', DEFAULT_CLEAN)
         
         if clean not in ['never', 'setup', 'teardown', 'always']:
-            clean = 'never'
+            clean = DEFAULT_CLEAN
             
         return clean
 
@@ -110,7 +111,12 @@ class WikiConfig:
     @property
     def media_dir(self) -> str:
         return self.config.get('media_dir', DEFAULT_MEDIA_DIR)
-    
+
+    @property
+    def image_link_method(self) -> str:
+        # how to create an image link from raw test
+        return self.config.get('image_link_method', DEFAULT_IMAGE_LINK_METHOD)
+
     @property
     def broken_css(self) -> str:
         return self.config.get('broken_css', DEFAULT_BROKEN_CSS)
@@ -126,10 +132,6 @@ class WikiConfig:
     @property
     def search_fields(self) -> str:
         return self.config.get('search_fields', DEFAULT_SEARCH_FIELDS)
-
-    @property
-    def search_prefix(self) -> str:
-        return self.config.get('search_prefix', DEFAULT_SEARCH_PREFIX)
 
     # TODO should be named search_index
     @property
@@ -157,6 +159,10 @@ class WikiConfig:
     @property
     def meta_links_broken(self) -> bool:
         return self.config.get('meta_links_broken', DEFAULT_META_LINKS_BROKEN)
+    
+    @property
+    def meta_replace(self) -> bool:
+        return self.config.get('meta_replace', DEFAULT_META_REPLACE)
     
     @property
     def noise_words(self) -> list[str]:
@@ -244,6 +250,10 @@ class NamespaceConfig:
     @property
     def media_dir(self) -> str:
         return self.config.get('media_dir', self.wiki_config.media_dir)
+
+    @property
+    def image_link_method(self) -> str:
+        return self.config.get('image_link_method', self.wiki_config.image_link_method)
     
     @property
     def target_dir(self) -> Path:
@@ -275,12 +285,18 @@ class NamespaceConfig:
         return DEFAULT_TOC_LEVEL
     
     @property
+    def metadata(self) -> dict:
+        """A dictionary of metadata fields to add to the processed page. Typically these
+        will be used by the HTML template in Pandoc. The main use case is adding "no-page-toc"
+        to certain namespaces where you don't want the "regular" ToC, just the namespace ToC
+        
+        There is no general Wiki default, each namespace must define this
+        """
+        return self.config.get('metadata', {})
+    
+    @property
     def search_fields(self) -> str:
         return self.config.get('search_fields', self.wiki_config.search_fields)
-
-    @property
-    def search_prefix(self) -> str:
-        return self.config.get('search_prefix', self.wiki_config.search_prefix)
 
     @property
     def search_file(self) -> str:
@@ -304,6 +320,10 @@ class NamespaceConfig:
     @property
     def meta_links_broken(self) -> bool:
         return self.config.get('meta_links_broken', self.wiki_config.meta_links_broken)
+    
+    @property
+    def meta_replace(self) -> bool:
+        return self.config.get('meta_replace', self.wiki_config.meta_replace)
     
     @property
     def noise_words(self) -> str:
@@ -330,25 +350,40 @@ class NamespaceConfig:
 
     @property
     def preprocessing(self) -> list:
-
-        default = deepcopy(self.wiki_config.preprocessing)
+        """Return the preprocessing steps for this namespace. If none
+        are defined then use the default ones defined by the wiki config.
+        Note: this no longer extends the default wiki preprocessors with
+        the NS ones, it replaces it
         
-        preprocessors: list = self.config.get('preprocessing', [])
+        Note also that when using YAML anchors/aliases in the config to
+        extend a NS's processing list with the default (wiki) list you
+        can end up with nested lists - so flatten before returning
+        """
+        pp: list = self.config.get('preprocessing', deepcopy(self.wiki_config.preprocessing))
         
-        default.extend(preprocessors)
-
-        return param_substitution(default, self.asdict())
+        preprocessors = []
+        
+        for p in pp:
+            if isinstance(p, list):
+                preprocessors.extend(p)
+            else:
+                preprocessors.append(p)
+                
+        return param_substitution(preprocessors, self.asdict())
 
     @property
     def postprocessing(self) -> list:
-        
-        default = deepcopy(self.wiki_config.postprocessing)
-        
-        postprocessors: list = self.config.get('postprocessing', [])
-        
-        default.extend(postprocessors)
+        pp: list = self.config.get('postprocessing', deepcopy(self.wiki_config.postprocessing))
 
-        return param_substitution(default, self.asdict())
+        postprocessors = []
+
+        for p in pp:
+            if isinstance(p, list):
+                postprocessors.extend(p)
+            else:
+                postprocessors.append(p)
+
+        return param_substitution(postprocessors, self.asdict())
 
 
 def param_substitution(processors: list, params: dict) -> list:

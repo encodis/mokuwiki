@@ -47,7 +47,7 @@ class Index:
         pass
 
     def add_page(self, page: Page) -> None:
-        
+
         if self.has_title(page.title):
             logging.warning(f"skipping '{page.source}', duplicate title '{page.title}'")
             raise ValueError
@@ -60,11 +60,11 @@ class Index:
             
             for alias in page.alias:
                 if self.has_alias(alias):
-                    logging.warning(f"skipping '{page.file}', duplicate alias '{alias}'")
+                    logging.warning(f"skipping '{page.title}', duplicate alias '{alias}'")
                     raise ValueError
             
                 if alias in self._titles:
-                    logging.warning(f"skipping '{page.file}', alias duplicated in title of '{self._titles[alias]}'")
+                    logging.warning(f"skipping '{page.title}', alias duplicated in title of '{self._titles[alias]}'")
                     raise ValueError
 
             for alias in page.alias:
@@ -73,6 +73,7 @@ class Index:
         self._titles[page.title] = page.target
     
         for tag in page.tags:
+            logging.debug(f"adding tag '{tag}' to '{page.title}'")
             self._tags[tag].add(page.title)
 
         self._update_search_index(page)
@@ -166,7 +167,7 @@ class Index:
         
         TODO this should go to site_dir/NS/_index.json
         """
-        search_index = self.namespace.config.search_prefix + json.dumps(self._search, indent=2)
+        search_index = json.dumps(self._search, indent=2)
 
         with Path(self.namespace.config.target_dir / self.namespace.config.search_file).open('w', encoding='utf8') as jf:
             jf.write(search_index)

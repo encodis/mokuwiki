@@ -20,11 +20,12 @@ class Wiki:
         turn, control the reading and creation of individual pages.
     """
     
-    def __init__(self, config: dict | str, verbose: int = 1) -> str:
+    def __init__(self, config: dict | str, namespaces: str = "", verbose: int = 1) -> str:
         """Initialize a Wiki instance.
 
         Args:
             config (FileType or dict): The configuration file or dictionary.
+            namespaces (str): Comma separated list of namespaces to process
             reindex (bool, optional): Force re-indexing of all create_indexes. Defaults to False.
             nosearch (bool, optional): Stop creation of a search index. Defaults to False.
             verbose (int, optional): Increase verbose level. Defaults to 1.
@@ -42,6 +43,8 @@ class Wiki:
             
         self.config.build_dir.mkdir(parents=True, exist_ok=True)
         
+        process_ns = namespaces.split(",") if namespaces else []
+        
         # create namespaces
         self.namespaces = {}
 
@@ -49,14 +52,19 @@ class Wiki:
         
         for name, ns_config in self.config.namespaces.items():
             
+            if process_ns and name not in process_ns:
+                continue
+            
+            logging.info(f"creating namespace '{name}'")
+            
             try:
                 namespace = Namespace(name, ns_config, self)
             except ValueError:
-                logging.error(f"namespace {name} could not be created")
+                logging.error(f"namespace '{name}' could not be created")
                 continue
             
             if namespace.is_root and self.root_ns:
-                logging.warning(f"namespace '{namespace.name}' claims to be root, as does '{self.root_ns}, skipping")
+                logging.warning(f"namespace '{namespace.name}' claims to be root, as does '{self.root_ns}', skipping")
                 continue
                 
             self.root_ns = namespace.name
@@ -193,11 +201,12 @@ def mokuwiki(args=None):
 
     parser = argparse.ArgumentParser(description='Convert folder of Markdown files to support interpage linking and tags')
     parser.add_argument('config', help='Wiki configuration file')
+    parser.add_argument('--namespaces', help='Comma separated list of namespaces to process', default='')
     parser.add_argument('-v', '--verbose', help='Set logging verbosity', action='count')
 
     args = parser.parse_args(args)
 
-    wiki = Wiki(args.config, verbose=args.verbose)
+    wiki = Wiki(args.config, args.namespaces, verbose=args.verbose)
 
     if len(wiki) == 0:
         logging.error(f"wiki '{wiki.name}' has no valid namespaces")

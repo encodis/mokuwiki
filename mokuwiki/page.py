@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from mokuwiki.namespace import Namespace
 
 from mokuwiki.utils import FileIncludeParser, ImageIncludeParser, TagListParser
-from mokuwiki.utils import make_file_name, make_image_link, make_markdown_link, make_wiki_link, make_markdown_span
+from mokuwiki.utils import make_file_name, make_image_link, make_markdown_link, make_wiki_link, make_markdown_span, param_substitution
 
 
 import logging
@@ -93,7 +93,7 @@ class Page:
         except IOError:
             logging.error(f"could not read file '{page_path}'")
             raise ValueError
-        
+                
         if '...' in contents:
             self.meta, _, self.body = contents.partition('...')
         else:
@@ -130,6 +130,7 @@ class Page:
         # remove 'noise' tags for wiki
         # TODO why remove noise tags? also assumes is a list? 
         # TODO this is removing from page not just index?
+        # TODO also does not work on first page processed in NS?
         if self.namespace:
             if 'tags' in self.meta and self.namespace.config.noise_tags:
                 for tag in self.namespace.config.noise_tags:
@@ -154,9 +155,16 @@ class Page:
             str: string representation of a page, suitable for writing to a file
         """
 
-        # return '\n'.join('---', yaml.safe_dump(self.meta, default_flow_style=False), '...', self.body)
+        return '\n'.join(['---', yaml.safe_dump(self.meta, default_flow_style=False), '...', self.content()])
 
-        return '---\n' + yaml.safe_dump(self.meta, default_flow_style=False) + '...\n' + self.body
+        # if 'ns-toc' not in self.meta:
+        #     return '\n'.join(['---', yaml.safe_dump(self.meta, default_flow_style=False), '...', self.content()])
+
+        # ns_toc = self.meta['ns-toc']
+        # del self.meta['ns-toc'] # assumes only written once!
+        
+        # return '\n'.join(['---', yaml.safe_dump(self.meta, default_flow_style=False) + f"ns-toc: | '\n{ns_toc}'", '...\n', self.content()])
+
 
     # TODO should we have a predetermined file_name (with html ext) and have ns.get_page() return a link as well or get_link(pagr)?
 
@@ -218,6 +226,9 @@ class Page:
         Used really on file includes, not on save (because the pandoc template and other
         code will process prefix/suffix etc)
         
+        NOTE current HTML templates do not do this? It's actually in cards/hfutils
+        requires gets in because it IS part of the template
+        
         this does not include metadata block...
         #TODO test for empty body
         
@@ -233,12 +244,13 @@ class Page:
             
             return f"{'#' * level} {text}"
         
+        if self.namespace.config.meta_replace:
+            content = self.meta.get('prefix', '') + self.body + self.meta.get('suffix', '')
         
-        content = self.meta.get('prefix', '') + self.body + self.meta.get('suffix', '')
-        
-        # replace ?{value} strings in content with appropriate metadata values
-        # TODO this needs to be aware of metadata structures like monster.rank, item.cost etc
-        content = MetadataReplace(content).safe_substitute(self.meta)
+            # replace ?{value} strings in content with appropriate metadata values
+            content = MetadataReplace(content).safe_substitute(self.meta)
+        else:
+            content = self.body
         
         if shift != 0:
             content = re.sub(r"^(#.*)", lambda h: shift_heading(h.group(), shift), content)
@@ -320,6 +332,13 @@ class Page:
         'apple' would be converted into a page link - '[[apple]]' -
         which would then be processed as usual (e.g. into
         '[apple](apple.html)')
+        
+        This is now especially the case for "related" metadata, and for
+        story navigation (home, next, prev). The latter are listed in the
+        source page files as strings, but are converted to wiki links before
+        the page is processed. The same could be done for related (e.g. if
+        a string then convert) but this would disallow plain text as titles
+        within the nav bar...
         """
 
         process_links = partial(self.process_link_directives, show_broken = self.namespace.config.meta_links_broken)
@@ -328,12 +347,13 @@ class Page:
             return
 
         for field in self.namespace.config.meta_links:
-            if field not in self.meta:
+            if field not in self.meta or not self.meta[field]:
                 continue
-
+            
             # TODO next, prev etc are NOT in wiki link format so are not found
             ## if home, next, prev are system type things then we can add
             ## but for subtitle test will have to put directly
+            # NO they are prepped by NS TOC generation
                         
             if isinstance(self.meta[field], dict):
                 for key, value in self.meta[field].items():
@@ -343,12 +363,15 @@ class Page:
                     if isinstance(value, str):
                         self.meta[field][key] = re.sub(PAGE_LINK_RE, process_links, value)
             
-            # TODO this can sometimes fail if a wiki link in a meta field is not in quotes e.g. [[Fly]] is a list of lists
-            if isinstance(self.meta[field], list):
+            # TODO this can sometimes fail if a wiki link in a meta field is not in quotes e.g. [[Fly]] is a list of lists / not sure this is still true
+            elif isinstance(self.meta[field], list):
                 self.meta[field] = [re.sub(PAGE_LINK_RE, process_links, f) for f in self.meta[field]]
 
-            if isinstance(self.meta[field], str) and self.meta[field]:
+            elif isinstance(self.meta[field], str):
                 self.meta[field] = re.sub(PAGE_LINK_RE, process_links, self.meta[field])
+
+            else:
+                pass
 
     def process_file_includes(self, include: Match) -> str:
         """Reads the content of all files matching the file specification
@@ -556,7 +579,8 @@ class Page:
 
                     # TODO needs to be aware of nested properties like item.cost unless we expand out locally
                     # TODO ... maybe create meta terms like 'item.cost' locally
-                    tag_text = [MetadataReplace(options.format).safe_substitute(p.meta) for p in page_set]
+                    # tag_text = [MetadataReplace(options.format).safe_substitute(p.meta) for p in page_set]
+                    tag_text = [param_substitution(options.format, p.meta) for p in page_set]
 
         else:
             pass
@@ -642,15 +666,15 @@ class Page:
             
             target_ns = self.namespace
             
-            if not target_ns.get_page(page_name):
+            if not target_ns.get_page(page_title):
             
-                search_page = self.namespace.wiki.get_page_by_name(page_name)
+                search_page = self.namespace.wiki.get_page_by_name(page_title)
             
                 if search_page:
                     # if this is a local page, we will find it here
                     target_ns = search_page.namespace
                 else:
-                    logging.debug(f"page '{self.source}' not found in any namespace")
+                    logging.debug(f"page '{page_title}' not found in any namespace for link in '{self.source}'")
                     
                     if show_broken:
                         return make_markdown_span(page_title, self.namespace.config.broken_css)
@@ -684,6 +708,7 @@ class Page:
         'media_dir' configuration option is prepended to the name.
 
         For example, `!!An Image!!` becomes `![An Image](images/an_image.png)`
+        and `!!Caption|An Image!!` becomes `![Caption](images/an_image.png)`
         
         Options include:
             --ext: The image extension
@@ -701,20 +726,52 @@ class Page:
             str: Markdown formatted link to the image
         """
 
+        """TODO 
+        difference between a slug - which is a readable part of a URL
+        and URL quoting - should we URL quote image names but leave the 
+        slug as a unique identifier?
+        
+        you don't have that may images in DW so far... apart from monsters
+        
+        slug for a page name indicates that it's kind of a concept - so case etc
+        doesn't matter... but with images - or any other EXTERNAL linkage - just
+        have to quote the name 
+        
+        because we generate the slug ourselves, from the title, but USE resources
+        like images... but because those images are going to be published they
+        must conform to URL standards...
+        
+        So this func should not slugify the image name, but should assume it has
+        been escaped/quoted for use as a URL. you are "importing" it into a website,
+        after all
+
+        so we could have a config option to say HOW we expect it to be transformed
+        (including 'none'), possibly NS wide that can be overridden heredis
+        
+        --escape none|slug|query|detox (i.e. default detox)
+
+        ditto any other resources like ???!!!
+
+        """
+
         image = str(image.group(1))
         options = Page.ImageIncludeParser.parse(image)
 
+        if not options:
+            logging.error(f"cannot parse image directive {image}")
+            
         image_name = " ".join(options.image)
         image_ext = options.ext
         media_dir = options.media if options.media else self.media_dir
         
-        # TODO allow !!Caption Name|Image Name
         caption_name = image_name
         
         if '|' in image_name:
             caption_name, _, image_name = image_name.partition('|')        
+                
+        method = options.method if options.method else self.namespace.config.image_link_method
         
-        image_link = make_image_link(image_name, caption_name, image_ext, media_dir)
+        image_link = make_image_link(image_name, caption_name, image_ext, media_dir, method)
         
         if not options.figure:
             # add non-breaking space to disable Pandoc <figure> production

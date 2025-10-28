@@ -1,13 +1,22 @@
 """_summary_
 """
-import re
 import argparse
+import collections
 import logging
+import re
+
+from string import Template
 
 DEFAULT_IMAGE_TYPE = 'jpg'
 MARKDOWN_PARA_SEP = "\n\n"
 
 
+class MetadataReplace(Template):
+    """Subclass of Template to allow for different template character.
+    """
+    delimiter = '?'
+
+    
 class OptionsParser:
     # TODO when these error they report they are mokuwiki, not something else!
     def __init__(self) -> None:
@@ -68,6 +77,7 @@ class ImageIncludeParser(OptionsParser):
         self._parser.add_argument('--link', default='')
         self._parser.add_argument('--style', default='')
         self._parser.add_argument('--media', default='')
+        self._parser.add_argument('--method', default='')
         self._parser.add_argument('--figure', action='store_true', default=True)
         
         logging.debug("ImageIncludeParser initialized")
@@ -153,18 +163,35 @@ def make_file_name(name: str, ext: str = '') -> str:
     """Return a valid filename from a string, optionally including a file
     extension. For what 'valid' means in this context, see
     https://stackoverflow.com/questions/295135/turn-a-string-into-a-valid-filename
+    
+    The equivalent transform on the command line using the `rename` utility can
+     be achieved using:
+     
+        rename -T utf8 -c -d \' -d , -z *.md
+    
     Args:
         name (str): A name (usually a page or image title)
         ext (str): A file extension (without the dot). Default is blank.
+    
     Returns:
         str: A valid filename
     """
-    # TODO should this apply to tag cleaning as well?
-    name = str(name).strip().replace(' ', '_').lower()
-    name = re.sub(r'(?u)[^-\w.]', '', name)
+    # TODO should this apply to tag cleaning as well?    
+    invalid = "!@£$%^&*()=+.,:;?><{}[]~'\""
+    
+    name = str(name).strip().replace(' ', '_')
+    
+    # Should use a regexp like `name = re.sub(r'[^-\w]', '', name)`
+    # but this normalizes Unicode letters for some reason
+    
+    name = "".join(c for c in name if c not in invalid)
+    
+    name = re.sub(r'__+', '_', name)
+    name = name.strip(' -_')
+    name = name.lower()
     
     if ext and not ext.startswith('.'):
-        ext =f".{ext}"
+        ext = f".{ext}"
         
     return name + ext
 
@@ -205,7 +232,6 @@ def make_markdown_link(show_name: str, page_name: str = '', ns_path: str = '', r
 def make_wiki_link(page_name: str, namespace: str = '', show_name: str = ''):
     """Make a wiki link from a title and optional namespace alias"""
     
-    # TODO needs optional show_name c.f. nav links
     if page_name.startswith('[[') and page_name.endswith(']]'):
         return page_name
     
@@ -217,11 +243,23 @@ def make_wiki_link(page_name: str, namespace: str = '', show_name: str = ''):
     
     return f"[[{page_name}]]"
 
-def make_image_link(image_name: str, caption_name:str|None = None, image_ext: str = 'jpg', media_dir: str = '') -> str:
+def make_image_link(image_name: str, caption_name:str|None = None, image_ext: str = 'jpg', media_dir: str = '', method:str = "slugify") -> str:
     
     # TODO with optional class(es)
     
-    file_name = make_file_name(image_name, image_ext)
+    # if "A Temple of Q" in image_name:
+    #     breakpoint()
+    
+    
+    if method == "slugify":
+        # use same method as for creating page file names
+        file_name = make_file_name(image_name, image_ext)
+    elif method == "escape":
+        # use HTTP escaping
+        pass
+    else:
+        # do nothing
+        file_name = image_name
 
     if not caption_name:
         caption_name = image_name
@@ -230,3 +268,36 @@ def make_image_link(image_name: str, caption_name:str|None = None, image_ext: st
         return f'![{caption_name}]({media_dir}/{file_name})'
 
     return f'![{caption_name}]({file_name})'
+
+def flatten_dict(dictionary, parent_key=False, separator='.'):
+    """
+    Turn a nested dictionary into a flattened dictionary
+    :param dictionary: The dictionary to flatten
+    :param parent_key: The string to prepend to dictionary's keys
+    :param separator: The string used to separate flattened keys
+    :return: A flattened dictionary
+    
+    Source: https://stackoverflow.com/questions/6027558/flatten-nested-dictionaries-compressing-keys
+    """
+
+    items = []
+    
+    for key, value in dictionary.items():
+        new_key = str(parent_key) + separator + key if parent_key else key
+    
+        if isinstance(value, collections.abc.MutableMapping):
+            items.extend(flatten_dict(value, new_key, separator).items())
+        elif isinstance(value, list):
+            for k, v in enumerate(value):
+                items.extend(flatten_dict({str(k): v}, new_key).items())
+        else:
+            items.append((new_key, value))
+            
+    return dict(items)
+
+def param_substitution(content: str, params: dict) -> dict:
+    """Use flatten_dict so nested properties are substituted
+    """
+    params = flatten_dict(params)
+    
+    return MetadataReplace(content).safe_substitute(params)

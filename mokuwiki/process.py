@@ -1,5 +1,5 @@
 import logging
-import shutil
+import shlex
 import subprocess
 
 from pathlib import Path
@@ -18,27 +18,29 @@ class Processor:
         
         for processor in config:
             logging.debug(f"running processor: {processor}")
-
             input = files = None
+
+            # TODO need way of indicating that the tool will glob e.g. rename -g
 
             if isinstance(processor, str):
                 # if any args has a space this will fail, use list method instead
-                command = processor.split(' ')
-                                
+                command = shlex.split(processor)
+                
                 try:
                     command = self._glob_args(command)
                 except ValueError:
-                    logging.error(f"processing '{processor}': had no files to process")
+                    logging.warning(f"processing '{processor}': no files to process")
                     continue
                     
             elif isinstance(processor, list):
                 # by pre-splitting the command this can handle spaces in args
+                # TODO now using shlex so may not be required if you quote correctly
                 command = processor
 
                 try:
                     command = self._glob_args(command)
                 except ValueError:
-                    logging.error(f"processing '{processor}': had no files to process")
+                    logging.warning(f"processing '{processor}': no files to process")
                     continue                
                 
             elif isinstance(processor, dict):
@@ -64,7 +66,8 @@ class Processor:
                 # asumes foo/bar/*.md
                 # TODO now dynamically extend command for each input path and do param subst on args
                 for file in Path(files).parent.glob(Path(files).name):
-                                        
+                    logging.debug(f"processing file {file}")
+                    
                     # replace output file marker
                     cmd = [c.replace('@', file.stem) if '@' in c else c for c in command]
 
