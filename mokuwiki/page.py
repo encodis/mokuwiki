@@ -654,6 +654,7 @@ class Page:
             if not target_ns:
                 # assume link is broken, as no target NS found
                 logging.error(f"no namespace found using name or alias '{namespace}' for '{self.source}'")
+                self.namespace.index.add_broken(f"{namespace}:{page_title}")
                 if show_broken:
                     # TODO show_broken should be part of make_markdown_span?
                     return make_markdown_span(page_title, self.namespace.config.broken_css)
@@ -675,6 +676,7 @@ class Page:
                     target_ns = search_page.namespace
                 else:
                     logging.debug(f"page '{page_title}' not found in any namespace for link in '{self.source}'")
+                    self.namespace.index.add_broken(page_title)
                     
                     if show_broken:
                         return make_markdown_span(page_title, self.namespace.config.broken_css)
@@ -697,8 +699,11 @@ class Page:
             page_link = make_markdown_link(show_name, make_file_name(page_title), ns_path, target_ns.is_root, anchor_name)
         else:
             # if title does not exist in index then turn into bracketed span with class='broken' (default)
-            page_link = make_markdown_span(page_title, target_ns.config.broken_css)
             target_ns.index.add_broken(page_title)
+            if show_broken:
+                page_link = make_markdown_span(page_title, target_ns.config.broken_css)
+            else:
+                page_link = page_title
 
         return page_link
 

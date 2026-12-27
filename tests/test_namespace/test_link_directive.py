@@ -668,3 +668,131 @@ def test_page_links_metadata_namespace_lookup(tmp_path):
     """
     
     assert Markdown.compare(expect1, actual1)
+
+
+def test_page_links_broken_namespaces(tmp_path):
+    """Broken links across namespaces (and unknown namespaces) should be rendered
+    as broken spans and recorded in the namespace broken-link index.
+    """
+
+    source = tmp_path / 'source'
+    source.mkdir()
+
+    ns1 = source / 'ns1'
+    ns1.mkdir()
+
+    ns2 = source / 'ns2'
+    ns2.mkdir()
+
+    file1 = ns1 / 'file1.md'
+    Markdown.write(file1,
+                   """
+                   ---
+                   title: Page One
+                   ...
+                   Missing local [[Missing Local]]
+                   Missing other [[ns2:Missing Remote]]
+                   Missing ns [[unknown_ns:Ghost Page]]
+                   """)
+
+    file2 = ns2 / 'file2.md'
+    Markdown.write(file2,
+                   """
+                   ---
+                   title: Page Two
+                   ...
+                   Text 2
+                   """)
+
+    wiki_config = f"""
+        name: test
+        build_dir: {tmp_path}
+        namespaces:
+          ns1:
+              content: {ns1}
+          ns2:
+              content: {ns2}
+        """
+
+    wiki = Wiki(yaml.safe_load(wiki_config))
+    wiki.process_wiki()
+
+    actual1 = tmp_path / 'ns1' / PROCESS / 'page_one.md'
+    assert actual1.exists()
+
+    expect1 = """
+    ---
+    title: Page One
+    ...
+    Missing local [Missing Local]{.broken}
+    Missing other [Missing Remote]{.broken}
+    Missing ns [Ghost Page]{.broken}
+    """
+
+    assert Markdown.compare(expect1, actual1)
+    assert 'Missing Local' in wiki.namespaces['ns1'].index.get_broken()
+    assert 'unknown_ns:Ghost Page' in wiki.namespaces['ns1'].index.get_broken()
+    assert 'Missing Remote' in wiki.namespaces['ns2'].index.get_broken()
+
+
+def test_page_links_metadata_broken_other_namespace(tmp_path):
+    """Cross-namespace broken metadata links should honor meta_links_broken: false
+    while still recording the broken link in the target namespace index.
+    """
+
+    source = tmp_path / 'source'
+    source.mkdir()
+
+    ns1 = source / 'ns1'
+    ns1.mkdir()
+
+    ns2 = source / 'ns2'
+    ns2.mkdir()
+
+    file1 = ns1 / 'file1.md'
+    Markdown.write(file1,
+                   """
+                   ---
+                   title: Page One
+                   tags: ['[[ns2:Not Found]]']
+                   ...
+                   Text 1
+                   """)
+
+    file2 = ns2 / 'file2.md'
+    Markdown.write(file2,
+                   """
+                   ---
+                   title: Page Two
+                   ...
+                   Text 2
+                   """)
+
+    wiki_config = f"""
+        name: test
+        build_dir: {tmp_path}
+        namespaces:
+          ns1:
+            meta_links: ['tags']
+            meta_links_broken: false
+            content: {ns1}
+          ns2:
+            content: {ns2}
+        """
+
+    wiki = Wiki(yaml.safe_load(wiki_config))
+    wiki.process_wiki()
+
+    actual1 = tmp_path / 'ns1' / PROCESS / 'page_one.md'
+    assert actual1.exists()
+
+    expect1 = """
+    ---
+    title: Page One
+    tags: [Not Found]
+    ...
+    Text 1
+    """
+
+    assert Markdown.compare(expect1, actual1)
+    assert 'Not Found' in wiki.namespaces['ns2'].index.get_broken()
